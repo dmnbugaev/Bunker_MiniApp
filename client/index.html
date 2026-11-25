@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>Бункер — каталог и резерв</title>
+    <meta name="theme-color" content="#1b1b1b" />
+    <!-- SDK Telegram с нашего домена, синхронно: часть клиентов передаёт
+         initData через #tgWebAppData только при «канонической» загрузке
+         скрипта, а telegram.org в сетях РФ заблокирован. -->
+    <script src="%BASE_URL%telegram-web-app.js"></script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,31 @@
+{
+  "name": "bunker-miniapp-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "NestJS-бэкенд Telegram Mini App «Бункер»: каталог, резервы, бот приложения",
+  "scripts": {
+    "build": "nest build",
+    "start": "node dist/main.js",
+    "start:dev": "nest start --watch",
+    "typecheck": "tsc --noEmit",
+    "sync:catalog": "node scripts/sync-catalog.mjs",
+    "bot:setup": "node scripts/bot-setup.mjs",
+    "bot:info": "node scripts/bot-info.mjs",
+    "dev:tunnel": "node scripts/dev-tunnel.mjs"
+  },
+  "dependencies": {
+    "@nestjs/common": "^12.0.0",
+    "@nestjs/core": "^12.0.0",
+    "@nestjs/jwt": "^12.0.0",
+    "@nestjs/platform-express": "^12.0.0",
+    "@nestjs/serve-static": "^12.0.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "^12.0.0",
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "typescript": "~5.9.0"
+  }
+}

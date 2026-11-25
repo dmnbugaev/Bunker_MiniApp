@@ -1,0 +1,21 @@
+{
+  "name": "bunker-miniapp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Telegram Mini App «Бункер»: справочный каталог сети, список товаров и запрос на резерв",
+  "workspaces": [
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev": "npm run -w server start:dev & npm run -w client dev & wait",
+    "dev:server": "npm run -w server start:dev",
+    "dev:client": "npm run -w client dev",
+    "sync:catalog": "npm run -w server sync:catalog",
+    "bot:setup": "npm run -w server bot:setup",
+    "bot:info": "npm run -w server bot:info",
+    "build": "npm run -w client build && npm run -w server build",
+    "start": "npm run -w server start",
+    "typecheck": "npm run -w server typecheck && npm run -w client typecheck"
+  }
+}
