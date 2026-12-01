@@ -168,4 +168,25 @@ export const config = {
       ""
     );
   },
+  /**
+   * Двухфакторная аутентификация сайта (решение владельца 30.11.2026):
+   * /start link-<токен> и login-/recover-<nonce> из deep-link сайта
+   * передаются на https://<сайт>/api/internal/telegram/*. Секрет ДОЛЖЕН
+   * совпадать с TELEGRAM_LINK_SECRET в .env сайта; не задан — deep-link
+   * отвечает пользователю, что привязка временно недоступна.
+   */
+  get telegramLinkSecret(): string {
+    return str("TELEGRAM_LINK_SECRET");
+  },
+  /**
+   * Базовый URL сайта для внутренних вызовов. Приложение сайта с
+   * миграции 29.11.2026 живёт на web.бункер-табак.рф (apex — лендинг),
+   * поэтому дефолт — web.-хост.
+   */
+  get siteApiUrl(): string {
+    return str(
+      "BUNKER_SITE_API_URL",
+      "https://web.xn----8sbabcv8afu6axg.xn--p1ai",
+    ).replace(/\/+$/, "");
+  },
 } as const;

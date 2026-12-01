@@ -294,6 +294,10 @@ export class TelegramService implements OnModuleDestroy {
     text: string,
     options: {
       keyboard?: InlineKeyboardButton[][];
+      /** Reply-клавиатура (например, request_contact для шаринга номера). */
+      replyKeyboard?: Array<Array<{ text: string; request_contact?: boolean }>>;
+      /** Убрать reply-клавиатуру после завершения сценария. */
+      removeKeyboard?: boolean;
       disablePreview?: boolean;
       /** HTML-разметка: текст обязан пройти через escapeHtml. */
       parseMode?: boolean;
@@ -307,18 +311,29 @@ export class TelegramService implements OnModuleDestroy {
     text: string,
     options: {
       keyboard?: InlineKeyboardButton[][];
+      replyKeyboard?: Array<Array<{ text: string; request_contact?: boolean }>>;
+      removeKeyboard?: boolean;
       disablePreview?: boolean;
       parseMode?: boolean;
     } = {},
   ): Promise<SendResult> {
+    const replyMarkup = options.replyKeyboard
+      ? {
+          keyboard: options.replyKeyboard,
+          resize_keyboard: true,
+          one_time_keyboard: true,
+        }
+      : options.removeKeyboard
+        ? { remove_keyboard: true }
+        : options.keyboard
+          ? { inline_keyboard: options.keyboard }
+          : undefined;
     const result = await this.call<true>("sendMessage", {
       chat_id: chatId,
       text,
       link_preview_options: { is_disabled: options.disablePreview ?? true },
       ...(options.parseMode ? { parse_mode: "HTML" } : {}),
-      ...(options.keyboard
-        ? { reply_markup: { inline_keyboard: options.keyboard } }
-        : {}),
+      ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
     });
     if (result.ok) return { ok: true };
     this.logger.warn(
