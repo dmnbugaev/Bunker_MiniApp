@@ -21,6 +21,7 @@ jobs:
 
       - name: Set up SSH
         run: |
+          mkdir -p "$HOME/.ssh"
           install -m 600 /dev/null "$HOME/.ssh/deploy_key"
           printf '%s\n' "${{ secrets.DEPLOY_KEY }}" > "$HOME/.ssh/deploy_key"
           printf '%s\n' "${{ secrets.DEPLOY_KNOWN_HOSTS }}" > "$HOME/.ssh/known_hosts"
