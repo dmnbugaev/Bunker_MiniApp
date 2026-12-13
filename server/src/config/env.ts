@@ -90,12 +90,13 @@ export const config = {
   /**
    * Бот заявок сайта Бункера: сотрудникам в него приходят и заявки с
    * сайта, и заявки из мини-приложения — один канал обработки. По
-   * умолчанию берётся NUXT_TELEGRAM_BOT_TOKEN из .env проекта сайта.
+   * умолчанию берётся TELEGRAM_BOT_TOKEN из .env проекта сайта.
+   * NUXT_TELEGRAM_BOT_TOKEN принадлежит отдельному боту партнёрства.
    */
   get staffBotToken(): string {
     return (
       str("TELEGRAM_STAFF_BOT_TOKEN") ||
-      websiteEnv().get("NUXT_TELEGRAM_BOT_TOKEN") ||
+      websiteEnv().get("TELEGRAM_BOT_TOKEN") ||
       ""
     );
   },
@@ -134,6 +135,19 @@ export const config = {
   },
   get reservationsDataDir(): string {
     return str("RESERVATIONS_DATA_DIR", ".data");
+  },
+  /** Общий с сайтом счётчик дневных номеров заявок. */
+  get reservationDailyCounterPath(): string {
+    const explicit = str("RESERVATION_DAILY_COUNTER_PATH");
+    if (explicit) return resolve(process.cwd(), explicit);
+    const websiteDataDir =
+      websiteEnv().get("RESERVATION_DATA_DIR") || ".data/reservations";
+    return resolve(
+      process.cwd(),
+      str("BUNKER_WEBROOT", "../../Bunker_WebSite"),
+      websiteDataDir,
+      "daily-counter.json",
+    );
   },
   /**
    * Токен МойСклад из .env проекта сайта — только серверное окружение,

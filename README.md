@@ -109,7 +109,7 @@ URL быстрого туннеля меняется при каждом зап�
 | `TELEGRAM_WEBHOOK_SECRET` | секрет заголовка вебхука `X-Telegram-Bot-Api-Secret-Token` |
 | `TELEGRAM_WEBHOOK_URL` | база URL вебхука, если отличается от `WEBAPP_URL` (домены разведены: приложение на `miniapp.*`, вебхук на `api.*`); пусто — как у `WEBAPP_URL` |
 | `TELEGRAM_POLLING` | `1` — long polling getUpdates (локальная разработка и прод vapeserver — вебхуки туда не доходят), `0` — режим вебхука |
-| `TELEGRAM_STAFF_BOT_TOKEN` | бот заявок сайта; пусто — берётся `NUXT_TELEGRAM_BOT_TOKEN` из `.env` сайта |
+| `TELEGRAM_STAFF_BOT_TOKEN` | бот заявок сайта; пусто — берётся `TELEGRAM_BOT_TOKEN` из `.env` сайта (`NUXT_TELEGRAM_BOT_TOKEN` используется только для партнёрства) |
 | `TELEGRAM_STAFF_CHAT_IDS` | chat_id сотрудников; пусто — берётся `TELEGRAM_RESERVATION_CHAT_IDS` сайта |
 | `TELEGRAM_STAFF_POLLING` | `1` (по умолчанию) — приём кнопок статусов поллингом; `0` — вебхуком `/telegram/staff/webhook` |
 | `TELEGRAM_INITDATA_TTL_HOURS` | срок жизни подписи initData (по умолчанию 24) |
@@ -118,6 +118,7 @@ URL быстрого туннеля меняется при каждом зап�
 | `WEBAPP_URL` | публичный HTTPS-URL приложения (кнопки бота и menu button) |
 | `BUNKER_WEBROOT` | путь к проекту сайта (по умолчанию `../../Bunker_WebSite`) |
 | `RESERVATIONS_DATA_DIR` | каталог JSON-хранилищ (по умолчанию `.data`) |
+| `RESERVATION_DAILY_COUNTER_PATH` | необязательный явный путь к общему с сайтом дневному счётчику; по умолчанию строится из `BUNKER_WEBROOT` и `RESERVATION_DATA_DIR` сайта |
 | `MOYSKLAD_TOKEN` | токен МойСклад для фото; пусто — `NUXT_MOYSKLAD_TOKEN` из `.env` сайта |
 | `IMAGES_CACHE_DIR` | дисковый кеш фото (по умолчанию `.cache/product-images`) |
 | `TELEGRAM_LINK_SECRET` | 2FA сайта: общий секрет с `.env` сайта для `/api/internal/telegram/*` (deep-link привязки и шаринг номера); пусто — deep-link отвечает «недоступно» |
@@ -160,6 +161,10 @@ URL быстрого туннеля меняется при каждом зап�
 **Канал сотрудников — бот заявок сайта:** новая заявка из
 мини-приложения приходит в те же чаты и от того же бота, что и заявки
 с сайта, с кнопками «✅ Готов к выдаче» / «🏁 Выдан» / «🚫 Отклонить».
+Формат сообщения общий с сайтом. Порядковый номер внутри саратовского дня
+выделяется через общий файл `daily-counter.json` с межпроцессной
+блокировкой, поэтому заявки сайта и мини-приложения не получают одинаковые
+номера; технические пробы мониторинга в нумерации не участвуют.
 
 **API (NestJS):** `/api/health`, `/api/catalog/meta`, `/api/products`,
 `/api/products/:slug[/:index]`, `/api/promos[/:id/image]`,

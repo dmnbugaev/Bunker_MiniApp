@@ -18,17 +18,32 @@ export function reservationTotal(reservation: StoredReservation): number {
   );
 }
 
-function formatMoscow(iso: string): string {
+function formatInTimeZone(
+  iso: string,
+  timeZone: string,
+  withDate: boolean,
+): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return plain(iso);
   return new Intl.DateTimeFormat("ru-RU", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
+    day: withDate ? "2-digit" : undefined,
+    month: withDate ? "2-digit" : undefined,
+    year: withDate ? "numeric" : undefined,
     hour: "2-digit",
     minute: "2-digit",
-    timeZone: "Europe/Moscow",
+    timeZone,
   }).format(date);
+}
+
+function formatMoscow(iso: string): string {
+  return formatInTimeZone(iso, "Europe/Moscow", true);
+}
+
+function dailyIndexLine(
+  reservation: StoredReservation,
+  dailyIndex: number,
+): string {
+  return `Заявка №${dailyIndex} за день · Саратов ${formatInTimeZone(reservation.createdAt, "Europe/Saratov", true)} (МСК ${formatInTimeZone(reservation.createdAt, "Europe/Moscow", false)})`;
 }
 
 /** Сообщение сотрудникам: без parse_mode, пользовательские строки — plain(). */
@@ -36,15 +51,11 @@ export function buildStaffMessage(reservation: StoredReservation): string {
   const items = reservation.items
     .map(
       (item, index) =>
-        `${index + 1}. ${plain(item.name)}\n` +
-        `   ${item.quantity} шт. × ${rub(item.unitPrice)} = ${rub(
-          item.unitPrice * item.quantity,
-        )}` +
-        (item.sku ? ` (арт. ${plain(item.sku)})` : ""),
+        `${index + 1}. ${plain(item.name)}\nКоличество: ${item.quantity} шт.`,
     )
-    .join("\n");
+    .join("\n\n");
   return [
-    "🛍 Новый запрос на резерв (мини-приложение «Бункер»)",
+    "🛍 Новый запрос на резерв",
     "",
     `Номер: ${reservation.publicId}`,
     "",
@@ -57,22 +68,21 @@ export function buildStaffMessage(reservation: StoredReservation): string {
     "Клиент:",
     `Имя: ${plain(reservation.customerName)}`,
     `Телефон: ${formatPhone(reservation.phone)}`,
-    ...(reservation.telegramUsername
-      ? [`Telegram: @${plain(reservation.telegramUsername)} (${reservation.telegramId})`]
-      : [`Telegram ID: ${reservation.telegramId}`]),
     "",
     "Товары:",
+    "",
     items || "—",
-    `Итого ориентировочно: ${rub(reservationTotal(reservation))}`,
     "",
     "Комментарий:",
     reservation.comment ? plain(reservation.comment) : "—",
     "",
     `Создан: ${formatMoscow(reservation.createdAt)} (МСК)`,
     "",
-    `Статус: ${STATUS_LABELS[reservation.status]}`,
-    "",
-    "Продажа, проверка возраста и оплата — только в магазине.",
+    "Статус:",
+    STATUS_LABELS[reservation.status],
+    ...(reservation.dailyIndex && reservation.dailyIndex > 0
+      ? ["", dailyIndexLine(reservation, reservation.dailyIndex)]
+      : []),
   ].join("\n");
 }
 

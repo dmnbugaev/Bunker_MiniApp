@@ -36,6 +36,10 @@ export interface StoredReservation {
   status: ReservationStatus;
   createdAt: string;
   updatedAt: string;
+  /** Номер в дне Саратова, общий с сайтом. */
+  dailyIndex?: number;
+  /** Техническая проба мониторинга — без номера и уведомлений. */
+  monitorProbe?: boolean;
   /** Кто сменил статус: «staff» или «user». */
   statusBy?: string;
   deliveredTo?: string[];

@@ -4,6 +4,7 @@ import type { TelegramClient } from "../telegram/telegram-tokens";
 import { CatalogService } from "../catalog/catalog.service";
 import { normalizePhone, plain } from "../common/phone";
 import { config } from "../config/env";
+import { allocateReservationDailyIndex } from "./reservations.daily-counter";
 import { ReservationsStore } from "./reservations.store";
 import {
   buildStaffMessage,
@@ -60,7 +61,7 @@ export class ReservationsService implements OnModuleInit {
       );
     } else if (!config.staffBotToken) {
       this.logger.warn(
-        "Бот заявок сайта не настроен (нет TELEGRAM_STAFF_BOT_TOKEN и NUXT_TELEGRAM_BOT_TOKEN в .env сайта) — уведомления сотрудникам не отправляются",
+        "Бот заявок сайта не настроен (нет TELEGRAM_STAFF_BOT_TOKEN и TELEGRAM_BOT_TOKEN в .env сайта) — уведомления сотрудникам не отправляются",
       );
     } else {
       this.logger.warn(
@@ -154,8 +155,13 @@ export class ReservationsService implements OnModuleInit {
     if (items.length === 0) throw new BadRequestException("Список товаров пуст");
 
     const now = new Date().toISOString();
+    const monitorProbe = options?.notify === false;
     const reservation = await this.store.add({
       publicId: await this.store.nextPublicId(),
+      dailyIndex: monitorProbe
+        ? undefined
+        : await allocateReservationDailyIndex(now),
+      monitorProbe,
       telegramId: user.telegramId,
       telegramUsername: user.username,
       customerName: name,
@@ -170,7 +176,8 @@ export class ReservationsService implements OnModuleInit {
       updatedAt: now,
     });
     // Тестовые заявки монитор-бота не рассылаются (мандат владельца
-    // 05.11.2026): конвейер проверяется, чаты не шумят.
+    // 05.11.2026): конвейер проверяется, чаты не шумят. Дневной номер
+    // таким заявкам не выделяется.
     if (options?.notify === false) {
       this.logger.log(
         `Reservation monitor probe — notify skipped: ${reservation.publicId}`,
