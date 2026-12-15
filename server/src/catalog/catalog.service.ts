@@ -1,4 +1,9 @@
-import { Injectable, Logger, OnModuleInit } from "@nestjs/common";
+import {
+  Injectable,
+  Logger,
+  OnModuleInit,
+  ServiceUnavailableException,
+} from "@nestjs/common";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { config } from "../config/env";
@@ -167,22 +172,26 @@ export class CatalogService implements OnModuleInit {
       ) as WebsiteCatalogSnapshot;
       applyWebsiteSnapshot(this.seed, snapshot);
       for (const prepared of this.prepared) {
-        const offers = prepared.product.offers ?? [];
-        const positive = offers.filter((offer) => offer.price > 0);
-        prepared.minPrice =
-          positive.length > 0
-            ? Math.min(...positive.map((offer) => offer.price))
-            : null;
-        prepared.bestAvailability = bestOf(offers);
-        prepared.availableStoresCount = offers.filter((offer) =>
-          AVAILABLE_SET.has(offer.availability),
-        ).length;
+        this.updatePreparedStock(prepared);
       }
     } catch (error) {
       this.logger.warn(
         `Не удалось применить живой снимок сайта: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+  }
+
+  private updatePreparedStock(prepared: PreparedProduct): void {
+    const offers = prepared.product.offers ?? [];
+    const positive = offers.filter((offer) => offer.price > 0);
+    prepared.minPrice =
+      positive.length > 0
+        ? Math.min(...positive.map((offer) => offer.price))
+        : null;
+    prepared.bestAvailability = bestOf(offers);
+    prepared.availableStoresCount = offers.filter((offer) =>
+      AVAILABLE_SET.has(offer.availability),
+    ).length;
   }
 
   /** Слова названий (3+ буквы) с частотой — база нечёткого поиска. */
@@ -243,6 +252,46 @@ export class CatalogService implements OnModuleInit {
   findProductById(productId: string): SeedProduct | null {
     this.refreshWebsiteAvailability();
     return this.byId.get(productId)?.product ?? null;
+  }
+
+  async refreshProductFromWebsite(productId: string): Promise<SeedProduct | null> {
+    this.refreshWebsiteAvailability();
+    const prepared = this.byId.get(productId);
+    if (!prepared) return null;
+    const product = prepared.product;
+    const managedByWebsite =
+      product.availabilityManagedByWebsite ??
+      product.offers.some((offer) => offer.availability !== "unknown");
+    if (!managedByWebsite) return product;
+    try {
+      const response = await fetch(
+        `${config.siteApiUrl}/api/products/${encodeURIComponent(product.slug)}`,
+        {
+          headers: { Cookie: "bunker-age-confirmed=true" },
+          signal: AbortSignal.timeout(10_000),
+        },
+      );
+      if (response.status === 404) {
+        applyWebsiteSnapshot({ products: [product] } as SeedFile, { products: [] });
+      } else {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const freshProduct = (await response.json()) as NonNullable<
+          WebsiteCatalogSnapshot["products"]
+        >[number];
+        applyWebsiteSnapshot({ products: [product] } as SeedFile, {
+          products: [freshProduct],
+        });
+      }
+      this.updatePreparedStock(prepared);
+      return product;
+    } catch (error) {
+      this.logger.warn(
+        `Живая проверка наличия не удалась: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw new ServiceUnavailableException(
+        "Не удалось проверить актуальное наличие. Попробуйте ещё раз",
+      );
+    }
   }
 
   /** Категория и все её потомки (родитель включает товары дочерних). */
@@ -404,6 +453,13 @@ export class CatalogService implements OnModuleInit {
     };
   }
 
+  async detailCurrent(slug: string, storeId?: string): Promise<ProductDetail | null> {
+    const prepared = this.bySlug.get(slug);
+    if (!prepared) return null;
+    await this.refreshProductFromWebsite(prepared.product.id);
+    return this.detail(slug, storeId);
+  }
+
   /** Фотография товара по индексу — идентификатор из снимка МойСклад. */
   productImage(
     slug: string,
@@ -504,9 +560,10 @@ function bestOf(offers: SeedProduct["offers"]): Availability {
     unknown: 2,
     unavailable: 1,
   };
+  if (offers.length === 0) return "unknown";
   return offers.reduce<Availability>(
     (best, offer) => (rank[offer.availability] > rank[best] ? offer.availability : best),
-    "unknown",
+    offers[0].availability,
   );
 }
 

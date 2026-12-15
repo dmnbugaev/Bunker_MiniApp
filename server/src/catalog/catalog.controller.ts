@@ -69,11 +69,11 @@ export class CatalogController {
   }
 
   @Get("products/:slug")
-  detail(@Param("slug") slug: string, @Query("storeId") storeId?: string) {
+  async detail(@Param("slug") slug: string, @Query("storeId") storeId?: string) {
     if (storeId && !this.catalog.storeExists(storeId)) {
       throw new BadRequestException("Неизвестный магазин");
     }
-    const detail = this.catalog.detail(slug, storeId);
+    const detail = await this.catalog.detailCurrent(slug, storeId);
     if (!detail) throw new NotFoundException("Товар не найден");
     return detail;
   }

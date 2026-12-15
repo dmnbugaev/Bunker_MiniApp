@@ -121,7 +121,7 @@ export class ReservationsService implements OnModuleInit {
       const productId = String(raw?.productId ?? "");
       if (seen.has(productId)) continue;
       seen.add(productId);
-      const product = this.catalog.findProductById(productId);
+      const product = await this.catalog.refreshProductFromWebsite(productId);
       if (!product) throw new BadRequestException("Товар не найден, обновите список");
       const offer = product.offers.find((entry) => entry.storeId === store.id);
       if (!offer || offer.price <= 0) {

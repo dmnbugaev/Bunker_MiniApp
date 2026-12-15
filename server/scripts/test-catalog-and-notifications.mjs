@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
-const { applyWebsiteSnapshot } = require("../dist/catalog/catalog.service.js");
+const { applyWebsiteSnapshot, CatalogService } = require("../dist/catalog/catalog.service.js");
 const { buildStaffMessage } = require("../dist/reservations/reservations.telegram.js");
 const { allocateReservationDailyIndex } = require("../dist/reservations/reservations.daily-counter.js");
 
@@ -56,6 +56,39 @@ test("fresh website snapshot replaces stale store availability", () => {
   assert.equal(seed.products[1].offers[0].availability, "unknown");
   assert.equal(seed.products[2].offers[0].availability, "unavailable");
   assert.equal(seed.updatedAt, "2026-12-14T18:41:41.168Z");
+});
+
+test("live website API overrides stale availability before reservation", async () => {
+  const catalog = new CatalogService();
+  const product = {
+    id: "jelly-green",
+    slug: "jelly-green",
+    offers: [{ storeId: "sadovaya", price: 179000, availability: "low" }],
+  };
+  const prepared = {
+    product,
+    minPrice: 179000,
+    bestAvailability: "low",
+    availableStoresCount: 1,
+  };
+  catalog.seed = { products: [product] };
+  catalog.prepared = [prepared];
+  catalog.byId.set(product.id, prepared);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    id: product.id,
+    offers: [{ storeId: "sadovaya", price: 179000, availability: "unavailable" }],
+  }), { status: 200 });
+
+  try {
+    assert.equal(typeof catalog.refreshProductFromWebsite, "function");
+    await catalog.refreshProductFromWebsite(product.id);
+    assert.equal(product.offers[0].availability, "unavailable");
+    assert.equal(prepared.bestAvailability, "unavailable");
+    assert.equal(prepared.availableStoresCount, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test("staff notification exactly matches website format and includes daily index", () => {
