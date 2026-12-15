@@ -8,6 +8,7 @@
     "start": "node dist/main.js",
     "start:dev": "nest start --watch",
     "typecheck": "tsc --noEmit",
+    "test:unit": "npm run build && node --test scripts/test-catalog-and-notifications.mjs",
     "sync:catalog": "node scripts/sync-catalog.mjs",
     "bot:setup": "node scripts/bot-setup.mjs",
     "bot:info": "node scripts/bot-info.mjs",

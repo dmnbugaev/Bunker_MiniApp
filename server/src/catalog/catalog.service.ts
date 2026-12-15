@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleInit } from "@nestjs/common";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
+import { config } from "../config/env";
 import {
   matchesQuery,
   normalizeText,
@@ -48,6 +49,14 @@ interface PreparedProduct {
   firstSeenAt: string;
 }
 
+interface WebsiteCatalogSnapshot {
+  updatedAt?: string | number;
+  products?: Array<{
+    id: string;
+    offers?: SeedProduct["offers"];
+  }>;
+}
+
 /** Страница выдачи каталога; при нуле результатов — подсказки поиска. */
 export interface ProductsPage {
   items: ProductListItem[];
@@ -60,8 +69,8 @@ export interface ProductsPage {
 /**
  * Каталог на основе снимка МойСклад, подготовленного скриптом
  * sync-catalog.mjs из данных сайта «Бункер» (юридическая классификация
- * и правила публикации уже применены на стороне сайта). Загружается
- * один раз при старте.
+ * и правила публикации уже применены на стороне сайта). Структура
+ * загружается при старте, остатки обновляются из живого снимка сайта.
  */
 @Injectable()
 export class CatalogService implements OnModuleInit {
@@ -75,6 +84,12 @@ export class CatalogService implements OnModuleInit {
   private readonly childrenOf = new Map<string, string[]>();
   private readonly descendantsCache = new Map<string, Set<string>>();
   private readonly storeIds = new Set<string>();
+  private readonly websiteSnapshotPath = resolve(
+    process.cwd(),
+    config.webroot,
+    ".cache/moysklad/catalog.json",
+  );
+  private websiteSnapshotMtime: number | null = null;
   /** Словарь слов каталога для подсказок «возможно, вы имели в виду». */
   private searchVocabulary: SuggestEntry[] = [];
 
@@ -121,6 +136,7 @@ export class CatalogService implements OnModuleInit {
       return prepared;
     });
     this.buildSearchVocabulary();
+    this.refreshWebsiteAvailability();
     this.logger.log(
       `Каталог загружен: ${this.prepared.length} товаров, ` +
         `${this.seed.categories.length} категорий, ` +
@@ -128,6 +144,45 @@ export class CatalogService implements OnModuleInit {
         `словарь поиска ${this.searchVocabulary.length} слов ` +
         `(${Date.now() - started} мс)`,
     );
+  }
+
+  private refreshWebsiteAvailability(): void {
+    if (!this.seed) return;
+    let mtime: number;
+    try {
+      mtime = statSync(this.websiteSnapshotPath).mtimeMs;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        this.logger.warn(
+          `Не удалось проверить живой снимок сайта: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      return;
+    }
+    if (mtime === this.websiteSnapshotMtime) return;
+    this.websiteSnapshotMtime = mtime;
+    try {
+      const snapshot = JSON.parse(
+        readFileSync(this.websiteSnapshotPath, "utf8"),
+      ) as WebsiteCatalogSnapshot;
+      applyWebsiteSnapshot(this.seed, snapshot);
+      for (const prepared of this.prepared) {
+        const offers = prepared.product.offers ?? [];
+        const positive = offers.filter((offer) => offer.price > 0);
+        prepared.minPrice =
+          positive.length > 0
+            ? Math.min(...positive.map((offer) => offer.price))
+            : null;
+        prepared.bestAvailability = bestOf(offers);
+        prepared.availableStoresCount = offers.filter((offer) =>
+          AVAILABLE_SET.has(offer.availability),
+        ).length;
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Не удалось применить живой снимок сайта: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   /** Слова названий (3+ буквы) с частотой — база нечёткого поиска. */
@@ -151,6 +206,7 @@ export class CatalogService implements OnModuleInit {
   }
 
   meta(): CatalogMeta {
+    this.refreshWebsiteAvailability();
     const emptyContent: CatalogMeta["content"] = {
       contacts: {
         phone: "",
@@ -175,14 +231,17 @@ export class CatalogService implements OnModuleInit {
   }
 
   storeExists(storeId: string): boolean {
+    this.refreshWebsiteAvailability();
     return this.storeIds.has(storeId);
   }
 
   findStore(storeId: string): SeedStore | null {
+    this.refreshWebsiteAvailability();
     return this.seed?.stores.find((store) => store.id === storeId) ?? null;
   }
 
   findProductById(productId: string): SeedProduct | null {
+    this.refreshWebsiteAvailability();
     return this.byId.get(productId)?.product ?? null;
   }
 
@@ -225,6 +284,7 @@ export class CatalogService implements OnModuleInit {
   }
 
   query(query: CatalogQuery): ProductsPage {
+    this.refreshWebsiteAvailability();
     const sort: CatalogSort = query.sort ?? "popular";
     const page = Math.max(1, Math.floor(query.page ?? 1));
     const limit = Math.min(
@@ -329,6 +389,7 @@ export class CatalogService implements OnModuleInit {
   }
 
   detail(slug: string, storeId?: string): ProductDetail | null {
+    this.refreshWebsiteAvailability();
     const prepared = this.bySlug.get(slug);
     if (!prepared) return null;
     const product = prepared.product;
@@ -348,6 +409,7 @@ export class CatalogService implements OnModuleInit {
     slug: string,
     index: number,
   ): { productId: string; imageAlt: string } | null {
+    this.refreshWebsiteAvailability();
     const prepared = this.bySlug.get(slug);
     const image = prepared?.product.images?.[index];
     if (!prepared || !image) return null;
@@ -383,6 +445,41 @@ export class CatalogService implements OnModuleInit {
       ...(storeId ? {} : { bestAvailability: prepared?.bestAvailability ?? "unknown" }),
       hasImage: (product.images ?? []).length > 0,
     };
+  }
+}
+
+export function applyWebsiteSnapshot(
+  seed: SeedFile,
+  snapshot: WebsiteCatalogSnapshot,
+): void {
+  const freshProducts = new Map(
+    (snapshot.products ?? []).map((product) => [product.id, product]),
+  );
+  for (const product of seed.products) {
+    const freshProduct = freshProducts.get(product.id);
+    if (!freshProduct || !Array.isArray(freshProduct.offers)) continue;
+    const freshOffers = new Map(
+      freshProduct.offers.map((offer) => [offer.storeId, offer]),
+    );
+    product.offers = product.offers.map((offer) => {
+      const freshOffer = freshOffers.get(offer.storeId);
+      return freshOffer
+        ? {
+            ...offer,
+            price: freshOffer.price,
+            availability: freshOffer.availability,
+          }
+        : offer;
+    });
+  }
+  if (snapshot.updatedAt !== undefined) {
+    try {
+      seed.updatedAt = new Date(
+        Number(snapshot.updatedAt) || snapshot.updatedAt,
+      ).toISOString();
+    } catch {
+      // Некорректная дата источника не мешает применить остатки.
+    }
   }
 }
 
