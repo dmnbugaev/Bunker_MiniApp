@@ -85,6 +85,9 @@ interface QueuedMessage {
   chatId: number | string;
   text: string;
   keyboard?: InlineKeyboardButton[][];
+  /** Reply-клавиатура и её снятие сохраняются для повтора из очереди. */
+  replyKeyboard?: Array<Array<{ text: string; request_contact?: boolean }>>;
+  removeKeyboard?: boolean;
   parseMode?: boolean;
   attempts: number;
 }
@@ -317,17 +320,7 @@ export class TelegramService implements OnModuleDestroy {
       parseMode?: boolean;
     } = {},
   ): Promise<SendResult> {
-    const replyMarkup = options.replyKeyboard
-      ? {
-          keyboard: options.replyKeyboard,
-          resize_keyboard: true,
-          one_time_keyboard: true,
-        }
-      : options.removeKeyboard
-        ? { remove_keyboard: true }
-        : options.keyboard
-          ? { inline_keyboard: options.keyboard }
-          : undefined;
+    const replyMarkup = buildReplyMarkup(options);
     const result = await this.call<true>("sendMessage", {
       chat_id: chatId,
       text,
@@ -346,6 +339,8 @@ export class TelegramService implements OnModuleDestroy {
         chatId,
         text,
         keyboard: options.keyboard,
+        replyKeyboard: options.replyKeyboard,
+        removeKeyboard: options.removeKeyboard,
         parseMode: options.parseMode,
         attempts: 0,
       });
@@ -401,14 +396,13 @@ export class TelegramService implements OnModuleDestroy {
         this.queue.splice(index, 1);
         continue;
       }
+      const replyMarkup = buildReplyMarkup(message);
       const result = await this.call<true>("sendMessage", {
         chat_id: message.chatId,
         text: message.text,
         link_preview_options: { is_disabled: true },
         ...(message.parseMode ? { parse_mode: "HTML" } : {}),
-        ...(message.keyboard
-          ? { reply_markup: { inline_keyboard: message.keyboard } }
-          : {}),
+        ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
       });
       if (result.ok || !isNetworkFailure(result.description)) {
         // Доставлено (или уже неактуально — чат удалён и т.п.).
@@ -478,6 +472,24 @@ function delay(ms: number): Promise<void> {
     const timer = setTimeout(resolve, ms);
     timer.unref?.();
   });
+}
+
+/** reply_markup для sendMessage: reply-клавиатура важнее снятия, снятие — inline. */
+function buildReplyMarkup(options: {
+  keyboard?: InlineKeyboardButton[][];
+  replyKeyboard?: Array<Array<{ text: string; request_contact?: boolean }>>;
+  removeKeyboard?: boolean;
+}): Record<string, unknown> | undefined {
+  if (options.replyKeyboard) {
+    return {
+      keyboard: options.replyKeyboard,
+      resize_keyboard: true,
+      one_time_keyboard: true,
+    };
+  }
+  if (options.removeKeyboard) return { remove_keyboard: true };
+  if (options.keyboard) return { inline_keyboard: options.keyboard };
+  return undefined;
 }
 
 /** Сетевой уровень (таймаут/сброс/DNS/зависшее рукопожатие) — повтор уместен. */

@@ -8,11 +8,9 @@ interface LoyaltySnapshot {
   account: { balancePoints: number; status: string };
 }
 
-/** Результат POST /integrations/bot/identity-requests (Loyalty). */
-interface BindingRequestResult {
-  status: "pending" | "already_bound";
-  requestId?: string;
-  pairingCode?: string;
+/** Результат POST /integrations/bot/register (Loyalty). */
+interface RegisterResult {
+  status: "created" | "linked_existing" | "already_bound";
 }
 
 export type CardStatus =
@@ -20,17 +18,23 @@ export type CardStatus =
   | { kind: "not_bound" }
   | { kind: "bound"; phone: string; firstName: string | null; lastName: string | null };
 
-export type BindingOutcome =
-  | { kind: "pending"; pairingCode: string }
+export type RegisterOutcome =
+  | { kind: "created" }
+  | { kind: "linked_existing" }
   | { kind: "already_bound" }
+  /** 400: неверный или чужой контакт. */
+  | { kind: "invalid_contact" }
+  /** 409: телефон уже привязан к другому Telegram-аккаунту. */
   | { kind: "conflict" }
-  | { kind: "invalid_phone" }
+  /** 429: превышен лимит запросов. */
+  | { kind: "rate_limited" }
   | { kind: "error" };
 
 /**
- * Служебные вызовы Loyalty для бота: статус карты и заявка на привязку.
- * Сервер-к-серверу, X-Service-Token сети. Витрины бонусов здесь нет —
- * только то, что нужно для доставки кодов подтверждения списаний.
+ * Служебные вызовы Loyalty для бота: статус карты и регистрация/
+ * привязка по нативному контакту Telegram (request_contact). Сервер-к-
+ * серверу, X-Service-Token сети. Витрины бонусов здесь нет — только
+ * то, что нужно для доставки кодов подтверждения списаний.
  */
 @Injectable()
 export class LoyaltyApiService {
@@ -58,14 +62,20 @@ export class LoyaltyApiService {
     };
   }
 
-  async requestBinding(
+  /**
+   * Регистрация/привязка карты по контакту из request_contact:
+   * contactUserId — реальный Telegram user id владельца номера
+   * (message.contact.user_id), он обязан совпадать с отправителем.
+   */
+  async registerContact(
     telegramUserId: number,
+    contactUserId: number,
     username: string | undefined,
     phone: string,
-  ): Promise<BindingOutcome> {
+  ): Promise<RegisterOutcome> {
     if (!this.configured) return { kind: "error" };
     const response = await fetch(
-      `${config.loyaltyApiUrl}/v1/integrations/bot/identity-requests`,
+      `${config.loyaltyApiUrl}/v1/integrations/bot/register`,
       {
         method: "POST",
         headers: {
@@ -75,6 +85,7 @@ export class LoyaltyApiService {
         body: JSON.stringify({
           tenantSlug: config.loyaltyTenantSlug,
           telegramUserId,
+          contactUserId,
           ...(username ? { username } : {}),
           phone,
         }),
@@ -82,23 +93,23 @@ export class LoyaltyApiService {
       },
     ).catch((error: unknown) => {
       this.logger.warn(
-        `identity-requests: ${error instanceof Error ? error.message : String(error)}`,
+        `register: ${error instanceof Error ? error.message : String(error)}`,
       );
       return null;
     });
     if (!response) return { kind: "error" };
-    if (response.status === 400) return { kind: "invalid_phone" };
+    if (response.status === 400) return { kind: "invalid_contact" };
     if (response.status === 409) return { kind: "conflict" };
+    if (response.status === 429) return { kind: "rate_limited" };
     if (!response.ok) {
-      this.logger.warn(`identity-requests: HTTP ${response.status}`);
+      this.logger.warn(`register: HTTP ${response.status}`);
       return { kind: "error" };
     }
-    const body = (await response.json().catch(() => null)) as BindingRequestResult | null;
+    const body = (await response.json().catch(() => null)) as RegisterResult | null;
     if (!body) return { kind: "error" };
+    if (body.status === "created") return { kind: "created" };
+    if (body.status === "linked_existing") return { kind: "linked_existing" };
     if (body.status === "already_bound") return { kind: "already_bound" };
-    if (body.status === "pending" && body.pairingCode) {
-      return { kind: "pending", pairingCode: body.pairingCode };
-    }
     return { kind: "error" };
   }
 

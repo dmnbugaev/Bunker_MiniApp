@@ -30,8 +30,8 @@ const STAFF_ACTIONS: ReadonlySet<string> = new Set<StaffAction>([
 /** Экраны бота: каждый — текст + кнопки, навигация правкой сообщения. */
 type Screen = "start" | "new" | "orders" | "stores" | "help" | "card";
 
-/** Ждём телефон для привязки карты: chatId → до какого времени. */
-const PHONE_WAIT_MS = 10 * 60 * 1000;
+/** Ждём свой контакт для привязки карты: chatId → до какого времени. */
+const CARD_CONTACT_WAIT_MS = 10 * 60 * 1000;
 
 interface RenderedScreen {
   text: string;
@@ -53,22 +53,23 @@ function esc(value: string): string {
  * приходят от бота сайта (STAFF_TELEGRAM) и обрабатываются здесь же.
  *
  * Акции/бонусы в боте сознательно не показываются (решение владелицы
- * 11.11.2026): их витрина — только раздел «Бонусы» мини-приложения.
- * Рассылка бонусов подписчикам также не переносится: активное
+ * 11.11.2026): их витрина — личный кабинет на сайте и касса (в самом
+ * мини-приложении раздела бонусов нет). Рассылка бонусов подписчикам
+ * также не переносится: активное
  * продвижение никотинсодержащей продукции ограничено 38-ФЗ ст. 7
  * (см. README, раздел «Правовая модель»); решение о подписке — за
  * владельцем сети.
  *
  * Карта лояльности — служебный блок, витриной не является: статус
- * привязки и заявка на привязку по телефону; без них коды подтверждения
- * списаний бонусов участнику не доставить.
+ * привязки и привязка шарингом своего номера (request_contact); без
+ * неё коды подтверждения списаний бонусов участнику не доставить.
  */
 @Injectable()
 export class UpdatesService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(UpdatesService.name);
   private subscriptions: Subscription[] = [];
-  /** Чаты, в которых ждём телефон для привязки карты. */
-  private readonly awaitingPhone = new Map<number, number>();
+  /** Чаты, в которых ждём свой контакт для привязки карты. */
+  private readonly awaitingCardContact = new Map<number, number>();
 
   constructor(
     @Inject(USER_TELEGRAM) private readonly bot: TelegramClient,
@@ -109,22 +110,8 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
       }
       const message = update.message;
       if (!message || !message.from) return;
-      // Свой контакт: сначала сценарий входа/восстановления сайта (2FA),
-      // затем — прежняя привязка карты лояльности.
-      if (message.contact && message.contact.user_id === message.from.id) {
-        const authContactTaken = await this.takeAuthContact(
-          message.chat.id,
-          message.from.username,
-          message.from.first_name,
-          message.contact.phone_number,
-        );
-        if (authContactTaken) return;
-        await this.handleBindingPhone(
-          message.chat.id,
-          message.from.id,
-          message.from.username,
-          message.contact.phone_number,
-        );
+      if (message.contact) {
+        await this.handleContactMessage(message);
         return;
       }
       if (!message.text) return;
@@ -184,6 +171,9 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
       );
       return;
     }
+    // Старт сценария сайта отменяет ожидание контакта карты (и наоборот
+    // при нажатии «Привязать карту») — контакт не попадает не в тот сценарий.
+    this.awaitingCardContact.delete(chatId);
     this.authContactWait.set(chatId, {
       purpose,
       nonce,
@@ -200,6 +190,47 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
         ],
       },
     );
+  }
+
+  /**
+   * Контакт из чата. Свой (user_id совпадает с отправителем): сначала
+   * сценарий входа/восстановления сайта (2FA), затем — привязка карты
+   * Лоя при активном ожидании. Чужой контакт при ожидании карты
+   * отклоняется; вне активных сценариев контакт игнорируется — карта
+   * не создаётся.
+   */
+  private async handleContactMessage(
+    message: NonNullable<TelegramUpdate["message"]>,
+  ): Promise<void> {
+    const contact = message.contact;
+    const from = message.from;
+    if (!contact || !from) return;
+    const chatId = message.chat.id;
+    if (contact.user_id === from.id) {
+      const authContactTaken = await this.takeAuthContact(
+        chatId,
+        from.username,
+        from.first_name,
+        contact.phone_number,
+      );
+      if (authContactTaken) return;
+      if (this.cardContactWaitActive(chatId)) {
+        await this.handleCardContact(
+          chatId,
+          from.id,
+          contact.user_id,
+          from.username,
+          contact.phone_number,
+        );
+      }
+      return;
+    }
+    if (this.cardContactWaitActive(chatId)) {
+      await this.bot.sendMessage(
+        chatId,
+        "Нужен именно ваш номер: нажмите кнопку «Поделиться номером» — чужой контакт не подойдёт.",
+      );
+    }
   }
 
   /**
@@ -220,6 +251,7 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
       await this.bot.sendMessage(
         chatId,
         "Время на подтверждение истекло — начните заново на сайте.",
+        { removeKeyboard: true },
       );
       return true;
     }
@@ -228,6 +260,7 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
       await this.bot.sendMessage(
         chatId,
         "Подтверждение входа временно недоступно — попробуйте позже.",
+        { removeKeyboard: true },
       );
       return true;
     }
@@ -270,6 +303,7 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
       await this.bot.sendMessage(
         chatId,
         "Сайт не ответил — начните заново на сайте.",
+        { removeKeyboard: true },
       );
     }
     return true;
@@ -288,7 +322,17 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
     firstName: string | undefined,
     token: string,
   ): Promise<void> {
-    const keyboard = { keyboard: this.menuKeyboard() };
+    // Deep-link сайта отменяет прочие сценарии контакта: ожидания карты
+    // и login/recover сбрасываются. Если в чате висела reply-клавиатура
+    // request_contact — снимаем её этим же ответным сообщением (тогда
+    // inline-меню в нём не помещается — Bot API допускает один markup).
+    const staleReplyKeyboard =
+      this.awaitingCardContact.delete(chatId) ||
+      this.authContactWait.delete(chatId);
+    const keyboard = {
+      keyboard: this.menuKeyboard(),
+      ...(staleReplyKeyboard ? { removeKeyboard: true } : {}),
+    };
     const secret = config.telegramLinkSecret;
     if (!secret) {
       await this.bot.sendMessage(
@@ -404,16 +448,28 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
         return;
       default:
         if (command.startsWith("/")) {
-          this.awaitingPhone.delete(chatId);
+          const canceledCardWait = this.awaitingCardContact.delete(chatId);
           await this.bot.sendMessage(
             chatId,
             "Не знаю такую команду — пользуйтесь кнопками ниже 👇",
-            { keyboard: this.menuKeyboard(), parseMode: false },
+            {
+              keyboard: this.menuKeyboard(),
+              parseMode: false,
+              // Отмена ожидания карты: снимаем reply-клавиатуру этим же
+              // ответом (inline-меню тогда не помещается — один markup).
+              ...(canceledCardWait ? { removeKeyboard: true } : {}),
+            },
           );
           return;
         }
-        if (this.phoneWaitActive(chatId)) {
-          await this.handleBindingPhone(chatId, fromId, username, trimmed);
+        if (this.cardContactWaitActive(chatId)) {
+          await this.bot.sendMessage(
+            chatId,
+            [
+              "Ручной ввод не нужен: нажмите кнопку «Поделиться номером»",
+              "под полем сообщения. Любая кнопка меню отменяет привязку.",
+            ].join("\n"),
+          );
           return;
         }
         await this.bot.sendMessage(
@@ -430,67 +486,80 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
 
   // ------------------------------------------------------------ Привязка карты
 
-  private phoneWaitActive(chatId: number): boolean {
-    const until = this.awaitingPhone.get(chatId);
+  private cardContactWaitActive(chatId: number): boolean {
+    const until = this.awaitingCardContact.get(chatId);
     if (until === undefined) return false;
     if (until <= Date.now()) {
-      this.awaitingPhone.delete(chatId);
+      this.awaitingCardContact.delete(chatId);
       return false;
     }
     return true;
   }
 
-  /** Заявка на привязку карты по присланному телефону. */
-  private async handleBindingPhone(
+  /**
+   * Привязка карты по своему контакту из request_contact: в Loyalty
+   * уходят telegramUserId, реальный user id контакта и номер. После
+   * успеха reply-клавиатура убирается и показывается экран привязанной
+   * карты; повторный шаринг завершается тем же экраном (already_bound).
+   */
+  private async handleCardContact(
     chatId: number,
     fromId: number,
+    contactUserId: number,
     username: string | undefined,
-    phoneInput: string,
+    phone: string,
   ): Promise<void> {
-    const digits = phoneInput.replace(/[^\d+]/g, "");
-    if (!/^\+?\d{10,15}$/.test(digits)) {
-      await this.bot.sendMessage(
-        chatId,
-        [
-          "Не похоже на номер телефона — пришлите его одним сообщением,",
-          "например 89001234567. Любая кнопка меню отменяет ввод.",
-        ].join("\n"),
-        { keyboard: this.menuKeyboard() },
-      );
-      return;
-    }
-    this.awaitingPhone.delete(chatId);
-    const outcome = await this.loyalty.requestBinding(fromId, username, digits);
+    this.awaitingCardContact.delete(chatId);
+    const outcome = await this.loyalty.registerContact(
+      fromId,
+      contactUserId,
+      username,
+      phone,
+    );
     switch (outcome.kind) {
-      case "pending":
+      case "created":
         await this.bot.sendMessage(
           chatId,
-          [
-            "✅ Заявка на привязку карты отправлена.",
-            "",
-            `Код заявки: <b>${esc(outcome.pairingCode)}</b>`,
-            "",
-            "Назовите его на кассе — сотрудник подтвердит привязку лично.",
-            "После подтверждения коды списания бонусов будут приходить в этот чат.",
-          ].join("\n"),
-          { keyboard: this.menuKeyboard(), parseMode: true },
+          "✅ Карта Лоя оформлена и привязана к этому Telegram — коды подтверждения списаний будут приходить сюда.",
+          { removeKeyboard: true },
         );
+        await this.showScreen(chatId, fromId, "card");
+        return;
+      case "linked_existing":
+        await this.bot.sendMessage(
+          chatId,
+          "✅ Карта Лоя найдена по номеру и привязана к этому Telegram — коды подтверждения списаний будут приходить сюда.",
+          { removeKeyboard: true },
+        );
+        await this.showScreen(chatId, fromId, "card");
         return;
       case "already_bound":
+        await this.bot.sendMessage(
+          chatId,
+          "Карта уже привязана к этому Telegram.",
+          { removeKeyboard: true },
+        );
         await this.showScreen(chatId, fromId, "card");
         return;
       case "conflict":
         await this.bot.sendMessage(
           chatId,
-          "К этому счёту уже привязан другой Telegram-аккаунт — обратитесь на кассу.",
-          { keyboard: this.menuKeyboard() },
+          "Этот номер уже привязан к другому Telegram-аккаунту. Если это ваш номер — обратитесь на кассу.",
+          { removeKeyboard: true },
         );
         return;
-      case "invalid_phone":
+      case "rate_limited":
         await this.bot.sendMessage(
           chatId,
-          "Сервис не принял номер — проверьте его и пришлите ещё раз одним сообщением.",
-          { keyboard: this.menuKeyboard() },
+          "Слишком много попыток — попробуйте привязать карту позже.",
+          { removeKeyboard: true },
+        );
+        return;
+      case "invalid_contact":
+        await this.bot.sendMessage(
+          chatId,
+          "Сервис не принял контакт — откройте «Карта Лоя» и нажмите «Поделиться номером» ещё раз.",
+          { removeKeyboard: true },
         );
         return;
       case "error":
@@ -498,7 +567,7 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
         await this.bot.sendMessage(
           chatId,
           "Сервис карты временно недоступен — попробуйте позже.",
-          { keyboard: this.menuKeyboard() },
+          { removeKeyboard: true },
         );
     }
   }
@@ -577,7 +646,11 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
           "Статус заявки приходит прямо в этот чат.",
           ...(this.loyalty.configured
             ? [
-                "💳 Карта Лоя — привязка карты и коды подтверждения списаний, кнопка ниже.",
+                "",
+                "<b>Карта Лоя за три шага</b>",
+                "1) Откройте «💳 Карта Лоя» и нажмите «Привязать карту»",
+                "2) Нажмите «Поделиться номером» — вводить ничего не нужно",
+                "3) Готово — коды подтверждения списаний придут в этот чат",
               ]
             : []),
           "Продажа только в магазинах после проверки возраста · 18+",
@@ -650,7 +723,7 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
               `Телефон: ${esc(plain(status.phone))}`,
               "",
               "Коды подтверждения списания бонусов приходят в этот чат.",
-              "Баланс и история — в приложении и на кассе.",
+              "Баланс и история — в личном кабинете на сайте и на кассе.",
             ]
               .filter(Boolean)
               .join("\n");
@@ -661,8 +734,8 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
               "💳 <b>Карта Лоя</b>",
               "",
               "Бонусная карта пока не привязана к этому Telegram.",
-              "Нажмите «Привязать карту» и пришлите номер телефона —",
-              "сотрудник подтвердит привязку на кассе.",
+              "Нажмите «Привязать карту», затем «Поделиться номером» —",
+              "карта привяжется автоматически, касса не нужна.",
               "",
               "После привязки коды подтверждения списаний будут приходить сюда.",
             ].join("\n");
@@ -704,6 +777,15 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
           "2) Добавьте товары в список",
           "3) Отправьте заявку — статус придёт в этот чат",
           "",
+          ...(this.loyalty.configured
+            ? [
+                "<b>Как привязать Карту Лоя</b>",
+                "1) «💳 Карта Лоя» → «Привязать карту»",
+                "2) «Поделиться номером» — вводить ничего не нужно",
+                "3) Готово — коды списаний приходят в этот чат",
+                "",
+              ]
+            : []),
           ...(phone ? [`Вопросы по заказу: ${esc(phone)}`, ""] : []),
           "Продажа, проверка возраста и оплата — только в магазине · 18+",
         ].join("\n");
@@ -744,7 +826,7 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
     const menuMatch = /^(?:menu|cmd):(start|new|orders|stores|help|card)$/.exec(data);
     if (menuMatch) {
       await this.bot.answerCallbackQuery(callback.id);
-      this.awaitingPhone.delete(chatId); // навигация отменяет ввод телефона
+      const canceledCardWait = this.awaitingCardContact.delete(chatId); // навигация отменяет привязку карты
       const screen = menuMatch[1] as Screen;
       const rendered = await this.renderScreen(screen, callback.from.id, callback.from.first_name);
       const edited = messageId
@@ -760,19 +842,35 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
           parseMode: rendered.parseMode,
         });
       }
+      if (canceledCardWait) {
+        // Правка сообщения не снимает reply-клавиатуру — короткое
+        // подтверждение отмены со снятием request_contact.
+        await this.bot.sendMessage(
+          chatId,
+          "Привязка карты отменена — номер не передан.",
+          { removeKeyboard: true },
+        );
+      }
       return;
     }
     if (data === "loy:bind") {
       await this.bot.answerCallbackQuery(callback.id);
-      this.awaitingPhone.set(chatId, Date.now() + PHONE_WAIT_MS);
+      // Старт привязки карты отменяет ожидание контакта сайта (и наоборот
+      // в handleAuthContactRequest) — контакт никогда не уйдёт не туда.
+      this.authContactWait.delete(chatId);
+      this.awaitingCardContact.set(chatId, Date.now() + CARD_CONTACT_WAIT_MS);
       await this.bot.sendMessage(
         chatId,
         [
-          "Пришлите номер телефона одним сообщением —",
-          "например 89001234567, или приложите свой контакт 📎.",
-          "Любая кнопка меню отменяет ввод.",
+          "Нажмите кнопку «Поделиться номером» под полем сообщения —",
+          "карта привяжется автоматически, ничего вводить не нужно.",
+          "Любая кнопка меню отменяет привязку.",
         ].join("\n"),
-        { keyboard: this.menuKeyboard() },
+        {
+          replyKeyboard: [
+            [{ text: "📱 Поделиться номером", request_contact: true }],
+          ],
+        },
       );
       return;
     }
