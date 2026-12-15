@@ -8,6 +8,7 @@ import { join } from "node:path";
 const require = createRequire(import.meta.url);
 const { applyWebsiteSnapshot, CatalogService } = require("../dist/catalog/catalog.service.js");
 const { buildStaffMessage } = require("../dist/reservations/reservations.telegram.js");
+const { ReservationsService } = require("../dist/reservations/reservations.service.js");
 const { allocateReservationDailyIndex } = require("../dist/reservations/reservations.daily-counter.js");
 
 test("fresh website snapshot replaces stale store availability", () => {
@@ -168,5 +169,50 @@ test("daily index continues the shared website sequence", async () => {
     if (previousDataDir === undefined) delete process.env.RESERVATIONS_DATA_DIR;
     else process.env.RESERVATIONS_DATA_DIR = previousDataDir;
     rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("reservation service rejects a stale available product after the live check", async () => {
+  const catalog = new CatalogService();
+  const product = {
+    id: "jelly-green",
+    slug: "jelly-green",
+    name: "Jelly Green",
+    offers: [{ storeId: "sadovaya", price: 179000, availability: "low" }],
+  };
+  const prepared = {
+    product,
+    minPrice: 179000,
+    bestAvailability: "low",
+    availableStoresCount: 1,
+  };
+  catalog.seed = {
+    products: [product],
+    stores: [{ id: "sadovaya", name: "2-я Садовая, 4" }],
+  };
+  catalog.prepared = [prepared];
+  catalog.byId.set(product.id, prepared);
+  catalog.storeIds.add("sadovaya");
+  const service = new ReservationsService(null, catalog, null, null);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    id: product.id,
+    offers: [{ storeId: "sadovaya", price: 179000, availability: "unavailable" }],
+  }), { status: 200 });
+
+  try {
+    await assert.rejects(
+      service.create({
+        items: [{ productId: product.id, quantity: 1 }],
+        storeId: "sadovaya",
+        phone: "79608492335",
+        comment: "",
+        consent: true,
+        consentTelegram: true,
+      }, { telegramId: 1456772311 }, { notify: false }),
+      /нет в наличии/i,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });
