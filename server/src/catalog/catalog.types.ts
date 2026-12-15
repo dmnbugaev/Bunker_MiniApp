@@ -52,6 +52,8 @@ export interface SeedProduct {
    * товары. У снимков без этой даты используется publishedAt.
    */
   firstSeenAt?: string;
+  /** false для веток мини-приложения без учётных остатков сайта. */
+  availabilityManagedByWebsite?: boolean;
 }
 
 export interface SeedCategory {

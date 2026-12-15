@@ -457,7 +457,19 @@ export function applyWebsiteSnapshot(
   );
   for (const product of seed.products) {
     const freshProduct = freshProducts.get(product.id);
-    if (!freshProduct || !Array.isArray(freshProduct.offers)) continue;
+    const managedByWebsite =
+      product.availabilityManagedByWebsite ??
+      product.offers.some((offer) => offer.availability !== "unknown");
+    if (!freshProduct || !Array.isArray(freshProduct.offers)) {
+      if (managedByWebsite) {
+        product.offers = product.offers.map((offer) =>
+          offer.availability === "unknown"
+            ? offer
+            : { ...offer, availability: "unavailable" },
+        );
+      }
+      continue;
+    }
     const freshOffers = new Map(
       freshProduct.offers.map((offer) => [offer.storeId, offer]),
     );

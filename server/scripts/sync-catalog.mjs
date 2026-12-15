@@ -296,6 +296,7 @@ async function main() {
       publishedAt: product.publishedAt,
       // Замороженная дата первого появления в приложении (см. шапку).
       firstSeenAt: prevFirstSeen.get(product.id) ?? syncedAt,
+      availabilityManagedByWebsite: true,
     });
   }
 
@@ -386,6 +387,7 @@ async function main() {
         ? String(item.updated).replace(" ", "T") + "Z"
         : syncedAt,
       firstSeenAt: prevFirstSeen.get(item.id) ?? syncedAt,
+      availabilityManagedByWebsite: false,
     });
     extraCount += 1;
   }

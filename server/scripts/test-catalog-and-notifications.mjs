@@ -25,7 +25,12 @@ test("fresh website snapshot replaces stale store availability", () => {
       },
       {
         id: "miniapp-only",
+        availabilityManagedByWebsite: false,
         offers: [{ storeId: "sadovaya", price: 10000, availability: "unknown" }],
+      },
+      {
+        id: "removed-from-website",
+        offers: [{ storeId: "sadovaya", price: 10000, availability: "low" }],
       },
     ],
   };
@@ -49,6 +54,7 @@ test("fresh website snapshot replaces stale store availability", () => {
     { storeId: "shevchenko", price: 179000, availability: "unknown" },
   ]);
   assert.equal(seed.products[1].offers[0].availability, "unknown");
+  assert.equal(seed.products[2].offers[0].availability, "unavailable");
   assert.equal(seed.updatedAt, "2026-12-14T18:41:41.168Z");
 });
 
